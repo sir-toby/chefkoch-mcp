@@ -32,7 +32,8 @@ Welche Suche: search_my_recipes, wenn es um das eigene Kochbuch geht („meine�
 Rezepte „auf Chefkoch“ gesucht sind.
 
 Für ein konkretes Rezept erst suchen oder eine Sammlung auflisten, dann get_recipe
-mit der id aufrufen. Einen Chefkoch-Link direkt an get_recipe geben. get_recipe rechnet Zutaten auf Wunsch auf andere Portionen um.
+mit der id aufrufen. Einen Chefkoch-Link direkt an get_recipe geben. get_recipe
+rechnet Zutaten auf Wunsch auf andere Portionen um.
 
 Schreiben: create_recipe legt ein eigenes Rezept an, update_recipe ändert eines
 (nur private Rezepte, id beginnt mit user-; Chefkoch-Rezepte anderer nicht).
