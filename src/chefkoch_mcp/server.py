@@ -1,5 +1,3 @@
-"""MCP server for one Chefkoch cookbook: reading, plus own recipes and collections."""
-
 from __future__ import annotations
 
 import logging
@@ -13,22 +11,28 @@ from pydantic import BaseModel, Field, StringConstraints
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 
-from . import edit
+from . import edit, link
 from . import recipe as rc
+from . import search
 from .client import ChefkochClient, ChefkochError, is_private
 
 log = logging.getLogger(__name__)
 
 READ_ONLY = {"readOnlyHint": True, "openWorldHint": True}
 WRITE = {"readOnlyHint": False, "destructiveHint": False, "openWorldHint": True}
-# Overwrites what is there; the previous version is not kept.
 OVERWRITE = WRITE | {"destructiveHint": True}
 
 INSTRUCTIONS = """\
 Zugriff auf ein privates Chefkoch-Kochbuch: Sammlungen, gespeicherte
-Chefkoch-Rezepte und eigene bzw. importierte (private) Rezepte.
+Chefkoch-Rezepte und eigene bzw. importierte (private) Rezepte. Dazu die Suche
+nach öffentlichen Rezepten auf ganz Chefkoch.
+
+Welche Suche: search_my_recipes, wenn es um das eigene Kochbuch geht („meine“,
+„gespeicherte“, „unsere“ Rezepte). search_chefkoch, wenn neue Rezepte, Ideen oder
+Rezepte „auf Chefkoch“ gesucht sind.
+
 Für ein konkretes Rezept erst suchen oder eine Sammlung auflisten, dann get_recipe
-mit der id aufrufen. get_recipe rechnet Zutaten auf Wunsch auf andere Portionen um.
+mit der id aufrufen. Einen Chefkoch-Link direkt an get_recipe geben. get_recipe rechnet Zutaten auf Wunsch auf andere Portionen um.
 
 Schreiben: create_recipe legt ein eigenes Rezept an, update_recipe ändert eines
 (nur private Rezepte, id beginnt mit user-; Chefkoch-Rezepte anderer nicht).
@@ -79,7 +83,6 @@ def _env(name: str) -> str:
 
 def _auth():
     if os.environ.get("AUTH_DISABLED", "").lower() == "true":
-        # Local testing only: anyone who reaches the port reads the cookbook.
         log.warning("AUTH_DISABLED=true - the server accepts every request")
         return None
     from .auth import AllowlistGitHubProvider
@@ -88,9 +91,7 @@ def _auth():
         client_id=_env("GITHUB_CLIENT_ID"),
         client_secret=_env("GITHUB_CLIENT_SECRET"),
         base_url=_env("PUBLIC_BASE_URL"),
-        # Read-only profile access is enough to learn the login; the default "user" can write.
         required_scopes=["read:user"],
-        # Stable across restarts, so claude.ai's registration and tokens survive a redeploy.
         jwt_signing_key=_env("JWT_SIGNING_KEY"),
         allowed_logins={u.strip() for u in _env("ALLOWED_GITHUB_USERS").split(",") if u.strip()},
     )
@@ -119,7 +120,6 @@ def build(auth=None) -> FastMCP:
 
     @mcp.custom_route("/health", methods=["GET"])
     async def health(_: Request) -> JSONResponse:
-        # Liveness only: does not log in to Chefkoch.
         return JSONResponse({"status": "ok"})
 
     @mcp.tool(annotations=READ_ONLY)
@@ -155,7 +155,7 @@ def build(auth=None) -> FastMCP:
     async def search_my_recipes(
         query: Annotated[str, Field(description="Suchbegriff, z. B. eine Zutat oder ein Gericht")],
     ) -> ToolResult:
-        """Im eigenen Kochbuch suchen (gespeicherte und private Rezepte), nicht auf ganz Chefkoch."""
+        """Im eigenen Kochbuch suchen (gespeicherte und private Rezepte), nicht auf ganz Chefkoch; dafür search_chefkoch."""
         try:
             items = await client().recipes(query=query)
         except ChefkochError as e:
@@ -166,8 +166,53 @@ def build(auth=None) -> FastMCP:
         return ToolResult(content=text, structured_content=result.model_dump())
 
     @mcp.tool(annotations=READ_ONLY)
+    async def search_chefkoch(
+        query: Annotated[Text, Field(description="Suchbegriff: Gerichte und Zutaten, z. B. „Lasagne Spinat“")],
+        limit: Annotated[
+            int, Field(description="Anzahl Treffer pro Aufruf", ge=1, le=search.MAX_LIMIT)
+        ] = search.DEFAULT_LIMIT,
+        offset: Annotated[
+            int, Field(description="So viele Treffer überspringen; für weitere Treffer next_offset übergeben", ge=0)
+        ] = 0,
+        minimum_rating: Annotated[
+            float | None, Field(description="Mindestbewertung in Sternen; Rezepte ohne Bewertung entfallen", ge=1, le=5)
+        ] = None,
+        maximum_working_time_min: Annotated[
+            int | None,
+            Field(description="Höchste Arbeitszeit in Minuten. Meint nur die Arbeitszeit, nicht Back- oder "
+            "Ruhezeit; das Rezept kann insgesamt länger dauern", ge=1),
+        ] = None,
+        vegetarian: Annotated[bool, Field(description="Nur vegetarische Rezepte")] = False,
+        vegan: Annotated[bool, Field(description="Nur vegane Rezepte")] = False,
+        sort: Annotated[
+            search.SortOrder,
+            Field(description="relevanz, bewertung (beste zuerst, auch bei nur einer Stimme) oder datum (neueste zuerst)"),
+        ] = "relevanz",
+    ) -> ToolResult:
+        """Öffentliche Rezepte auf ganz Chefkoch suchen, nicht im eigenen Kochbuch; dafür search_my_recipes."""
+        request = search.SearchRequest(
+            query=query,
+            limit=limit,
+            offset=offset,
+            minimum_rating=minimum_rating,
+            maximum_working_time_min=maximum_working_time_min,
+            vegetarian=vegetarian,
+            vegan=vegan,
+            sort=sort,
+        )
+        try:
+            result = await search.search(client(), request)
+        except ChefkochError as e:
+            raise ToolError(str(e)) from e
+        return ToolResult(content=search.to_text(result, query), structured_content=result.model_dump())
+
+    @mcp.tool(annotations=READ_ONLY)
     async def get_recipe(
-        recipe_id: Annotated[str, Field(description="id aus list_recipes oder search_my_recipes")],
+        recipe_id: Annotated[
+            str,
+            Field(description="id aus list_recipes, search_my_recipes oder search_chefkoch, "
+            "oder ein Link https://www.chefkoch.de/rezepte/<id>/…"),
+        ],
         servings: Annotated[
             float | None,
             Field(description="Auf diese Portionenzahl umrechnen; leer = Originalmenge", gt=0),
@@ -175,14 +220,13 @@ def build(auth=None) -> FastMCP:
     ) -> ToolResult:
         """Ein Rezept vollständig: Zutaten (optional umgerechnet), Zubereitung, Notizen."""
         try:
-            data = await client().recipe(recipe_id.strip())
+            data = await client().recipe(link.recipe_id(recipe_id))
         except ChefkochError as e:
             raise ToolError(str(e)) from e
         recipe = rc.parse(data, servings)
         return ToolResult(content=rc.to_markdown(recipe), structured_content=recipe.model_dump())
 
     async def saved(recipe_id: str, headline: str) -> ToolResult:
-        """The recipe as Chefkoch stored it, so Claude sees what actually arrived."""
         recipe = rc.parse(await client().recipe(recipe_id))
         return ToolResult(
             content=f"{headline}\n\n{rc.to_markdown(recipe)}", structured_content=recipe.model_dump()
@@ -223,7 +267,6 @@ def build(auth=None) -> FastMCP:
             recipe_id = await c.create_private_recipe(edit.create_body(changes, groups, steps))
         except ChefkochError as e:
             raise ToolError(str(e)) from e
-        # From here on the recipe exists: a retry would create a second one.
         try:
             if collection_ids:
                 await c.set_recipe_collections(recipe_id, collection_ids)
@@ -338,8 +381,7 @@ def build(auth=None) -> FastMCP:
 
 def main() -> None:
     logging.basicConfig(level=os.environ.get("LOG_LEVEL", "INFO"))
-    # httpx logs every request URL at INFO; fine, but never its headers or bodies.
-    client()  # fail at start, not on the first tool call, when credentials are missing
+    client()
     mcp = build(_auth())
     mcp.run(
         transport="http",

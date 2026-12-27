@@ -3,7 +3,8 @@
 Chefkoch has no public API documentation. The reading part below was read from the
 website's own traffic (a browser HAR capture, 2026-11-14) and confirmed with
 read-only requests. The [writing](#writing) part comes from the website's
-JavaScript and was tested with throwaway recipes. Both can change without notice.
+JavaScript and was tested with throwaway recipes. The [public search](#public-search)
+was tried out with read-only requests on 2026-12-28. All of it can change without notice.
 
 ## Login
 
@@ -47,6 +48,7 @@ Lists are paged with `offset` and `limit`; `limit` up to 100 works (the site use
 | Followed public collections | `GET /cookbooks/{cb}/followed-public-collections` | not used |
 | Cookbook state / feature flags | `GET /cookbooks/{cb}/state` | not used |
 | Recipe | `GET /recipes/{id}` | public and private recipes |
+| Public recipes, search | `GET /recipes` | see [below](#public-search) |
 | Private recipe, structured | `GET /cookbooks/{cb}/private-recipes/{id}` | see below |
 
 Cookbook list items are `{"recipe": {...summary...}, "note": "…", "createdAt": …}`.
@@ -64,6 +66,30 @@ Both: `servings`, `totalTime`/`preparationTime`/`cookingTime`/`restingTime` (min
 `miscellaneousText`, `tags`, `siteUrl`. An `amount` of `0` means none was given
 ("Salz und Pfeffer"). Older private recipes may still have only
 `ingredientsTextLegacy`/`instructionsLegacy`.
+
+## Public search
+
+`GET /recipes` searches all public recipes. It answers without a token too; the
+server sends it anyway, like everywhere else.
+
+| Parameter | Meaning |
+|---|---|
+| `query` | Dishes and ingredients, e.g. `lasagne spinat`. Empty returns everything |
+| `limit` | Page size, up to 100 (the tool allows 50) |
+| `offset` | Hits to skip. **Only the first 1000 hits can be reached**: from 1000 on the page is empty, further out (seen from 4990) the answer is `400 malformed_query` |
+| `minimumRating` | 1 to 5, decimals allowed. Drops unrated recipes |
+| `maximumTime` | Minutes, compared with `preparationTime` (working time), not with cooking or resting time |
+| `tags` | `32` vegetarian, `57` vegan. **Several tags (`32,57`) mean "or"**, so for both filters the tool sends only `57` |
+| `orderBy` | `2` relevance, `3` rating (best first, however few votes), `6` newest first by `createdAt` |
+
+The answer is `{"count": <total>, "queryId": "", "results": [{"recipe": {…}, "score": …}]}`.
+`count` is the real total, also above 1000. Used from `recipe`: `id`, `title`, `siteUrl`,
+`preparationTime`, `isPlus` (part of the paid subscription) and `rating`
+(`{"rating": 4.67, "numVotes": 669}`, or `null` without votes). `totalTime` is not in
+the search results, only in `GET /recipes/{id}`.
+
+A recipe link is `https://www.chefkoch.de/rezepte/<id>/<slug>.html`; `get_recipe`
+takes the id from it and never requests the link itself.
 
 ## Writing
 
