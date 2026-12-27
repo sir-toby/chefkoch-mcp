@@ -2,30 +2,15 @@ import json
 
 import httpx
 import pytest
-import respx
-from fastmcp import Client
 from fastmcp.exceptions import ToolError
 
-from chefkoch_mcp import server
-from chefkoch_mcp.client import API, ChefkochClient
+from chefkoch_mcp.client import API
 
-from .test_client import UID, mock_login
+from .test_client import UID
 from .test_edit import LOADED
+from .tools import call
 
 CB = f"{API}/cookbooks/user-{UID}"
-
-
-@pytest.fixture
-def router(monkeypatch):
-    monkeypatch.setattr(server, "_client", ChefkochClient("a@b.de", "pw"))
-    with respx.mock(assert_all_called=False) as r:
-        mock_login(r, ["tok"])
-        yield r
-
-
-async def call(tool, **args):
-    async with Client(server.build()) as c:
-        return await c.call_tool(tool, args)
 
 
 async def test_update_recipe_sends_whole_recipe_with_change(router):

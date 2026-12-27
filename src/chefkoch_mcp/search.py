@@ -20,13 +20,13 @@ ORDER_BY: dict[SortOrder, int] = {"relevanz": 2, "bewertung": 3, "datum": 6}
 
 class SearchRequest(BaseModel):
     query: str
-    limit: int = DEFAULT_LIMIT
-    offset: int = 0
-    minimum_rating: float | None = None
-    maximum_working_time_min: int | None = None
-    vegetarian: bool = False
-    vegan: bool = False
-    sort: SortOrder = "relevanz"
+    limit: int
+    offset: int
+    minimum_rating: float | None
+    maximum_working_time_min: int | None
+    vegetarian: bool
+    vegan: bool
+    sort: SortOrder
 
 
 class Hit(BaseModel):
