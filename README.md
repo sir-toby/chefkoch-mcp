@@ -2,7 +2,7 @@
 
 <p align="center"><strong>Your Chefkoch.de cookbook in Claude.</strong></p>
 
-<p align="center">A remote MCP server that gives Claude access to one Chefkoch.de cookbook: it reads collections, saved Chefkoch recipes and private (own or imported) recipes, and it creates and edits private recipes and collections. Added to claude.ai as a custom connector, it works on web and mobile.</p>
+<p align="center">A remote MCP server that gives Claude access to one Chefkoch.de cookbook: it reads collections, saved Chefkoch recipes and private (own or imported) recipes, and it creates and edits private recipes and collections. It also searches and reads the public recipes on all of Chefkoch. Added to claude.ai as a custom connector, it works on web and mobile.</p>
 
 <p align="center">
   <a href="#tools"><strong>Tools</strong></a> ·
@@ -39,11 +39,17 @@ only read public recipes without a login, which is why this exists.
 | `list_collections` | All collections with recipe counts |
 | `list_recipes` | Recipes of one collection, or all saved recipes |
 | `search_my_recipes` | Search the cookbook (Chefkoch's own cookbook search) |
-| `get_recipe` | Full recipe, ingredients optionally scaled to other servings |
+| `search_chefkoch` | Search public recipes on all of Chefkoch, with filters (rating, working time, vegetarian, vegan) and sorting |
+| `get_recipe` | Full recipe by id or Chefkoch link, ingredients optionally scaled to other servings |
 | `create_recipe` | New private recipe, optionally filed into collections |
 | `update_recipe` | Change a private recipe; only the given fields change |
 | `create_collection` | New private collection |
 | `set_recipe_collections` | Add a recipe to collections or take it out of them |
+
+`search_chefkoch` returns 10 hits per call, up to 50 on request, and can page through
+the first 1000, which is all Chefkoch hands out. Its time filter means the working
+time, not baking or resting time. Recipes marked "Plus" are part of Chefkoch's paid
+subscription; they are read with the configured account like any other.
 
 Writing follows what the website's recipe editor does ([docs/api.md](docs/api.md#writing)):
 ingredients are plain text lines that Chefkoch's own parser turns into its database
@@ -68,7 +74,10 @@ claude.ai ─ HTTPS ─ /mcp  (this server, FastMCP)
 claude.ai connects from Anthropic's servers, so the server must be publicly
 reachable, and **no login page may sit in front of it** (a proxy auth layer would
 stop claude.ai). The GitHub OAuth flow is the gate. FastMCP's GitHub provider on
-its own admits any GitHub account; `auth.py` adds the allowlist.
+its own admits any GitHub account; `auth.py` adds the allowlist. It asks GitHub only
+for `read:user`: enough to learn the login, while FastMCP's default scope can write.
+
+`/health` only says that the server runs; it does not log in to Chefkoch.
 
 ## Configuration
 
